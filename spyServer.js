@@ -5,9 +5,22 @@
 
 const spyWords = require('./data/spyWords');
 
+const spyWordsData = require('./data/spyWords');
+
 function getDecoyWord(original) {
-  const pool = spyWords.filter(w => w !== original);
-  return pool[Math.floor(Math.random() * pool.length)];
+  // ✅ لو الكلمة في مجموعة → الجاسوس ياخد كلمة من نفس المجموعة
+  for (const group of spyWordsData.groups) {
+    if (group.includes(original)) {
+      const pool = group.filter(w => w !== original);
+      if (pool.length > 0) {
+        return pool[Math.floor(Math.random() * pool.length)];
+      }
+    }
+  }
+
+  // ✅ لو مش في أي مجموعة → كلمة عشوائية من الاحتياطي
+  const fallback = spyWordsData.fallback.filter(w => w !== original);
+  return fallback[Math.floor(Math.random() * fallback.length)];
 }
 
 function setupSpyServer(socket, io, rooms) {
@@ -24,7 +37,12 @@ function setupSpyServer(socket, io, rooms) {
 
     room.spyVotes = {};
 
-    const randomWord = spyWords[Math.floor(Math.random() * spyWords.length)];
+    // ✅ نجمع كل الكلمات من كل المجموعات + الاحتياطي
+    const allWords = [
+      ...spyWordsData.groups.flat(),
+      ...spyWordsData.fallback,
+    ];
+    const randomWord = allWords[Math.floor(Math.random() * allWords.length)];
     const decoyWord  = getDecoyWord(randomWord);
 
     // ✅ كل اللاعبين بما فيهم الأدمن

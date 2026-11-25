@@ -508,7 +508,15 @@ module.exports = function setupShayeb(io) {
     socket.on('close_game', ({ roomCode }) => {
       const room = shayebRooms[roomCode];
       if (!room) return;
+      if (room.adminSocketId !== socket.id) return;
       delete shayebRooms[roomCode];
+    });
+
+    socket.on('player_leave_game', ({ roomCode }) => {
+      const room = shayebRooms[roomCode];
+      if (!room) return;
+      if (room.adminSocketId === socket.id) return;
+      handleLeave(io, socket, roomCode);
     });
   });
   console.log('👑 Shayeb Server loaded');

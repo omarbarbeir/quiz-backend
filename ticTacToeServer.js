@@ -81,10 +81,33 @@ module.exports = function setupTicTacToeServer(socket, io, rooms) {
     io.to(roomCode).emit('tic_tac_toe_state', room.ticTacToe);
   });
 
-  // ---------- CLOSE GAME ----------
+  // ---------- CLOSE GAME (الأدمن فقط) ----------
   socket.on('close_game', ({ roomCode }) => {
     const room = rooms[roomCode];
     if (!room) return;
+    // ✅ فقط الأدمن يقفل اللعبة للجميع
+    if (room.admin !== socket.id) return;
     room.ticTacToe = null;
+    io.to(roomCode).emit('game_closed');
+  });
+
+  // ---------- PLAYER LEAVE (لاعب عادي) ----------
+  socket.on('player_leave_game', ({ roomCode, playerId }) => {
+    const room = rooms[roomCode];
+    if (!room || !room.ticTacToe) return;
+
+    const game = room.ticTacToe;
+
+    // ✅ إذا كان أحد اللاعبين في المباراة
+    if (game.playerX?.id === playerId) {
+      // X خرج → O يفوز تلقائيًا
+      game.winner = 'O';
+      game.board = game.board;
+      io.to(roomCode).emit('tic_tac_toe_state', game);
+    } else if (game.playerO?.id === playerId) {
+      // O خرج → X يفوز تلقائيًا
+      game.winner = 'X';
+      io.to(roomCode).emit('tic_tac_toe_state', game);
+    }
   });
 };

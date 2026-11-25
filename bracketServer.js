@@ -135,4 +135,20 @@ module.exports = function setupBracketServer(socket, io, rooms) {
     if (!player?.isAdmin) return;   // ✅
     room.bracket = null;
   });
+
+    // ---------- CLOSE GAME (الأدمن فقط) ----------
+  socket.on('close_game', ({ roomCode }) => {
+    const room = rooms[roomCode];
+    if (!room?.bracket) return;
+    // ✅ فقط الأدمن يقفل اللعبة
+    if (room.admin !== socket.id) return;
+    room.bracket = null;
+  });
+
+  // ---------- PLAYER LEAVE (لاعب عادي) ----------
+  socket.on('player_leave_game', () => {
+    // دور الستاشر يعتمد على تصويت اللاعبين بـ playerId.
+    // عندما يخرج لاعب، لا شيء يُفقد في اللعبة، لأن التصويت يُحفظ بـ playerId في كل مباراة.
+    // والتصويت الجديد من اللاعبين الباقين يستمر بشكل طبيعي.
+  });
 };

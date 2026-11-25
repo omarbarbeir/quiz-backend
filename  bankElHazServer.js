@@ -1493,6 +1493,60 @@ module.exports = (io) => {
 
       const playerId = leavingPlayer.id;
 
+      // ✅ إعادة كل بلاد اللاعب للبنك + معالجة النادي
+      if (room.game) {
+        room.game.board.forEach(tile => {
+          // === النادي ===
+          if (tile.type === 'club' && Array.isArray(tile.owners)) {
+            if (!tile.owners.includes(playerId)) return;
+            const otherOwners = tile.owners.filter(id => id !== playerId);
+            tile.owners = otherOwners;
+
+            // لو بقي شريك واحد → اعرض عليه يشتري النص التاني
+            if (otherOwners.length === 1) {
+              const remainingOwnerId = otherOwners[0];
+              const remainingPlayer = room.game.players.find(p => p.id === remainingOwnerId);
+              const remainingSocketEntry = room.players.find(p => p.id === remainingOwnerId);
+              if (
+                remainingPlayer &&
+                !remainingPlayer.eliminated &&
+                remainingSocketEntry &&
+                remainingSocketEntry.socketId
+              ) {
+                const halfPrice = Math.floor(tile.price / 2);
+                io.to(remainingSocketEntry.socketId).emit('bank_offer_full_club', {
+                  tileId: tile.id,
+                  tileName: tile.name,
+                  halfPrice,
+                  canAfford: remainingPlayer.money >= halfPrice,
+                });
+              }
+            }
+            return;
+          }
+
+          // === بلد عادية ===
+          if (tile.owner === playerId) {
+            tile.owner = null;
+            tile.buildingLevel = 0;
+            tile.isMortgaged = false;
+          }
+        });
+
+        // إزالة البلاد من قوائم الجميع
+        room.game.players.forEach(p => {
+          if (Array.isArray(p.properties)) {
+            p.properties = p.properties.filter(id => {
+              const t = room.game.board.find(b => b.id === id);
+              if (!t) return false;
+              if (t.owner === p.id) return true;
+              if (Array.isArray(t.owners) && t.owners.includes(p.id)) return true;
+              return false;
+            });
+          }
+        });
+      }
+
       room.players = room.players.filter(p => p.id !== playerId);
 
       if (room.game) {
@@ -1525,6 +1579,45 @@ module.exports = (io) => {
       broadcastGameState(io, foundRoomId);
     }
 
+    // ✅ قبول أو رفض شراء نص شريك خرج
+    socket.on('bank_buy_other_half', ({ roomId, playerId, tileId, accept }) => {
+      try {
+        const room = bankGames[roomId];
+        if (!room?.game) return;
+        const game = room.game;
+        const player = game.players.find(p => p.id === playerId);
+        const tile = game.board.find(t => t.id === tileId);
+        if (!player || !tile || tile.type !== 'club') return;
+        if (!Array.isArray(tile.owners)) return;
+        if (tile.owners.length !== 1) return;
+        if (tile.owners[0] !== playerId) return;
+
+        if (accept) {
+          const halfPrice = Math.floor(tile.price / 2);
+          if (player.money < halfPrice) {
+            socket.emit('bank_error', { message: 'ما معكش فلوس كافية' });
+            return;
+          }
+          player.money -= halfPrice;
+          // اللاعب أصبح المالك الوحيد — نضيفه مرة ثانية للتمثيل الكامل
+          tile.owners.push(playerId);
+
+          io.to(`bank_${roomId}`).emit('bank_notification', {
+            text: `🎰 ${player.name} اشترى النادي بالكامل`,
+            type: 'success',
+          });
+        } else {
+          io.to(`bank_${roomId}`).emit('bank_notification', {
+            text: `🎰 ${player.name} رفض شراء النادي — النصف الآخر متاح لأي لاعب`,
+            type: 'info',
+          });
+        }
+        broadcastGameState(io, roomId);
+      } catch (err) {
+        console.error('❌ bank_buy_other_half error:', err);
+      }
+    });
+
     socket.on('disconnect', () => {
       console.log(`🏦 BankElHaz: Client ${socket.id} disconnected`);
       handleLeave(socket);
@@ -1533,11 +1626,18 @@ module.exports = (io) => {
     socket.on('close_game', ({ roomCode }) => {
       const room = bankGames[roomCode];
       if (!room) return;
+      // ✅ فقط الأدمن يقفل الغرفة
+      if (room.adminSocketId !== socket.id) return;
       if (room.auctions) {
         Object.values(room.auctions).forEach(() => {});
         room.auctions = {};
       }
       delete bankGames[roomCode];
+    });
+
+    // ✅ خروج لاعب عادي — يكمل الدور بدون إقصاء الغرفة
+    socket.on('player_leave_game', () => {
+      handleLeave(socket);
     });
   });
 };

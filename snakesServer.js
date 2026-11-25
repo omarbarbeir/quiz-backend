@@ -301,7 +301,15 @@ module.exports = function setupSnakes(io) {
     socket.on('close_game', ({ roomCode }) => {
       const room = snakesRooms[roomCode];
       if (!room) return;
+      if (room.adminSocketId !== socket.id) return;
       delete snakesRooms[roomCode];
+    });
+
+    socket.on('player_leave_game', ({ roomCode }) => {
+      const room = snakesRooms[roomCode];
+      if (!room) return;
+      if (room.adminSocketId === socket.id) return;
+      handleLeave(io, socket, roomCode);
     });
   });
 

@@ -459,8 +459,16 @@ module.exports = function setupMemory(io) {
     socket.on('close_game', ({ roomCode }) => {
       const room = memoryRooms[roomCode];
       if (!room) return;
+      if (room.adminSocketId !== socket.id) return;
       if (room.timer) clearTimeout(room.timer);
       delete memoryRooms[roomCode];
+    });
+
+    socket.on('player_leave_game', ({ roomCode }) => {
+      const room = memoryRooms[roomCode];
+      if (!room) return;
+      if (room.adminSocketId === socket.id) return;
+      handleLeave(io, socket, roomCode);
     });
   });
   console.log('🧠 Memory Server loaded');

@@ -539,8 +539,16 @@ module.exports = function setupCrazy8(io) {
     socket.on('close_game', ({ roomCode }) => {
       const room = crazy8Rooms[roomCode];
       if (!room) return;
+      if (room.adminSocketId !== socket.id) return;
       if (room.roundEndTimer) clearTimeout(room.roundEndTimer);
       delete crazy8Rooms[roomCode];
+    });
+
+    socket.on('player_leave_game', ({ roomCode }) => {
+      const room = crazy8Rooms[roomCode];
+      if (!room) return;
+      if (room.adminSocketId === socket.id) return;
+      handleLeave(io, socket, roomCode);
     });
   });
   console.log('🎴 Crazy8 Server loaded');

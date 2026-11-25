@@ -478,7 +478,15 @@ module.exports = function setupBank(io) {
     socket.on('close_game', ({ roomCode }) => {
       const room = bankRooms[roomCode];
       if (!room) return;
+      if (room.adminSocketId !== socket.id) return;
       delete bankRooms[roomCode];
+    });
+
+    socket.on('player_leave_game', ({ roomCode }) => {
+      const room = bankRooms[roomCode];
+      if (!room) return;
+      if (room.adminSocketId === socket.id) return;
+      handleLeave(io, socket, roomCode);
     });
   });
   console.log('🏦 Bank Server loaded');

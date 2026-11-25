@@ -658,8 +658,16 @@ module.exports = function setupGuessOpponent(io) {
     socket.on('close_game', ({ roomCode }) => {
       const room = guessRooms[roomCode];
       if (!room) return;
+      if (room.adminSocketId !== socket.id) return;
       clearRoomTimers(room);
       delete guessRooms[roomCode];
+    });
+
+    socket.on('player_leave_game', ({ roomCode }) => {
+      const room = guessRooms[roomCode];
+      if (!room) return;
+      if (room.adminSocketId === socket.id) return;
+      handleLeave(io, socket, roomCode);
     });
   });
 
