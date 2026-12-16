@@ -37,7 +37,8 @@ app.get('/', (req, res) => {
 const io = new Server(server, {
   cors: { origin: "*", methods: ["GET","POST"] },
   pingTimeout: 600000,      // 10 minutes (in milliseconds)
-  pingInterval: 25000       // send ping every 25 seconds (default)
+  pingInterval: 25000,       // send ping every 25 seconds (default)
+  maxHttpBufferSize: 10 * 1024 * 1024,
 });
 
 // Import data files (adjust paths as needed)
@@ -74,6 +75,7 @@ require('./backgammonServer')(io);
 require('./snakesServer')(io);
 require('./escapeRoomServer')(io);
 const setupSpyServer = require('./spyServer');
+const { refreshSpyRound } = setupSpyServer; // ✅ بتتنادى بعد ما لاعب يتشال من الغرفة (skip في لعبة الجاسوس)
 const setupReverseServer = require('./reverseServer');
 const setupWhoamiServer = require('./whoamiServer');
 const setupWhoSaidServer = require('./whoSaidServer');
@@ -90,6 +92,8 @@ const setupTicTacToeServer = require('./ticTacToeServer');
 const setupBingoServer = require('./bingoServer');
 const setupCourtServer = require('./courtServer');
 const setupCardGameServer = require('./cardGameServer');
+const setupReverseAudioServer = require('./reverseAudioServer');
+const setupFootballAuction = require('./footballAuctionServer');
 
 const rooms = {};
 const pendingActions = {};
@@ -143,6 +147,19 @@ function generateStrokeId() {
 
 function updatePlayerActivity(socketId) {
   playerActivity[socketId] = Date.now();
+}
+
+// ✅ لو الأدمن اتشال من الغرفة (فصل أو خرج) → أول لاعب باقي يبقى الأدمن
+function ensureRoomAdmin(roomCode) {
+  const room = rooms[roomCode];
+  if (!room || room.players.length === 0) return;
+  if (room.players.some(p => p.socketId === room.admin)) return;
+
+  const newAdmin = room.players[0];
+  room.admin = newAdmin.socketId;
+  room.adminId = newAdmin.id;
+  newAdmin.isAdmin = true;
+  console.log(`👑 New admin assigned: ${newAdmin.name}`);
 }
 
 // function checkInactivePlayers() {
@@ -346,6 +363,8 @@ io.on('connection', (socket) => {
   setupBingoServer(socket, io, rooms);
   setupCourtServer(socket, io, rooms);
   setupCardGameServer(socket, io, rooms);
+  setupReverseAudioServer(socket, io, rooms);
+  setupFootballAuction(socket, io, rooms);
   movieTTT.registerSocket(socket);
 
   socket.on('launch_game', ({ roomCode, gameId }) => {
@@ -1521,6 +1540,10 @@ socket.on('mafiosa_start', ({ roomCode, caseIndex }) => {
     if (!rooms[roomCode]) return;
 
     rooms[roomCode].players = rooms[roomCode].players.filter(p => p.id !== playerId);
+
+    // ✅ لو اللي خرج هو الأدمن → أول لاعب باقي يبقى الأدمن (قبل ما نبعت update_players)
+    ensureRoomAdmin(roomCode);
+
     io.to(roomCode).emit('player_left', playerId);
     io.to(roomCode).emit('update_players', rooms[roomCode].players);
 
@@ -1528,6 +1551,9 @@ socket.on('mafiosa_start', ({ roomCode, caseIndex }) => {
       if (rooms[roomCode].timerInterval) clearInterval(rooms[roomCode].timerInterval);
       movieTTT.stopTimer(roomCode);
       delete rooms[roomCode];
+    } else {
+      // ✅ لعبة الجاسوس: اللاعب اللي خرج يتعمل له skip (بعد update_players عشان الكلاينت يستقبله الأول)
+      refreshSpyRound(io, rooms, roomCode);
     }
   });
 
@@ -1584,8 +1610,16 @@ socket.on('mafiosa_start', ({ roomCode, caseIndex }) => {
 
     delete playerActivity[socket.id];
 
-    const roomCode = socket.data?.roomCode;
+    let roomCode = socket.data?.roomCode;
     const playerId = socket.data?.playerId;
+
+    // ✅ الأدمن اللي عمل create_room مفيش له socket.data (بيتحط بس في join_room)،
+    //    فبندوّر على الغرفة اللي فيها اللاعب ده بالـ socketId
+    if (!roomCode || !rooms[roomCode]) {
+      roomCode = Object.keys(rooms).find(code =>
+        rooms[code].players?.some(p => p.socketId === socket.id)
+      );
+    }
 
     if (!roomCode || !rooms[roomCode]) return;
 
@@ -1593,7 +1627,7 @@ socket.on('mafiosa_start', ({ roomCode, caseIndex }) => {
     const adminPlayer = rooms[roomCode].players.find(p => p.socketId === socket.id);
     if (adminPlayer) {
       rooms[roomCode].players = rooms[roomCode].players.filter(p => p.socketId !== socket.id);
-      console.log(`❌ Admin ${adminPlayer.name} disconnected from room ${roomCode}`);
+      console.log(`❌ ${adminPlayer.name} disconnected from room ${roomCode}`);
     } else if (playerId) {
       const player = rooms[roomCode].players.find(p => p.id === playerId);
       if (player) {
@@ -1603,13 +1637,7 @@ socket.on('mafiosa_start', ({ roomCode, caseIndex }) => {
     }
 
     // تعيين أدمن جديد لو الأدمن القديم خرج وباقي لاعبين
-    const oldAdminSocketId = rooms[roomCode].admin;
-    if (!rooms[roomCode].players.some(p => p.socketId === oldAdminSocketId) && rooms[roomCode].players.length > 0) {
-      const newAdmin = rooms[roomCode].players[0];
-      rooms[roomCode].admin = newAdmin.socketId;
-      newAdmin.isAdmin = true;
-      console.log(`👑 New admin assigned: ${newAdmin.name}`);
-    }
+    ensureRoomAdmin(roomCode);
 
     if (rooms[roomCode].players.length === 0) {
       if (rooms[roomCode].timerInterval) clearInterval(rooms[roomCode].timerInterval);
@@ -1618,6 +1646,8 @@ socket.on('mafiosa_start', ({ roomCode, caseIndex }) => {
       console.log(`🏠 Room ${roomCode} closed (no players)`);
     } else {
       io.to(roomCode).emit('update_players', rooms[roomCode].players);
+      // ✅ لعبة الجاسوس: اللاعب اللي فصل يتعمل له skip (بعد update_players عشان الكلاينت يستقبله الأول)
+      refreshSpyRound(io, rooms, roomCode);
     }
   });
 });
