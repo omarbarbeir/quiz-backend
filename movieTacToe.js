@@ -1,10 +1,8 @@
 // ============================================================
 // movieTacToe.js - لعبة X O + Connect 4 (سينما / كورة)
+// الأدمن لاعب عادي + انضمام ذاتي للفرق + زر بدء يدوي
 // ============================================================
 
-// كل نوع لعبة وفئة ليهم ملف داتا منفصل
-// كل مجموعة لازم يكون فيها id فريد — بيستخدمه السيرفر فقط
-// عشان يتجنب تكرار نفس المجموعة في نفس الجلسة
 const cinemaTTT   = require('./data/cinemaTTT');
 const cinemaC4    = require('./data/cinemaC4');
 const footballTTT = require('./data/footballTTT');
@@ -18,15 +16,12 @@ const gameGroups = {
 const MTTT_ANSWER_SECONDS = 45;
 const MTTT_VOTE_SECONDS = 20;
 
-// ---- Tic Tac Toe: 3×3 = 9 خانة ----
 const TTT_WIN_LINES = [
   [0,1,2],[3,4,5],[6,7,8],
   [0,3,6],[1,4,7],[2,5,8],
   [0,4,8],[2,4,6],
 ];
 
-// ---- Connect 4: 6 صفوف × 7 أعمدة = 42 خانة ----
-// index = row * 7 + col  (row 0 = أعلى، row 5 = أسفل)
 const C4_ROWS = 6;
 const C4_COLS = 7;
 
@@ -35,30 +30,25 @@ function c4Index(row, col) { return row * C4_COLS + col; }
 function c4CheckWinner(cells) {
   const check = (r, c) => cells[c4Index(r, c)];
   const sameTeam = (a, b) => a && b && a.team === b.team;
-
   for (let r = 0; r < C4_ROWS; r++) {
     for (let c = 0; c < C4_COLS; c++) {
       const cell = check(r, c);
       if (!cell) continue;
-      // أفقي
       if (c + 3 < C4_COLS &&
           sameTeam(cell, check(r, c+1)) &&
           sameTeam(cell, check(r, c+2)) &&
           sameTeam(cell, check(r, c+3)))
         return { team: cell.team, line: [c4Index(r,c), c4Index(r,c+1), c4Index(r,c+2), c4Index(r,c+3)] };
-      // رأسي
       if (r + 3 < C4_ROWS &&
           sameTeam(cell, check(r+1, c)) &&
           sameTeam(cell, check(r+2, c)) &&
           sameTeam(cell, check(r+3, c)))
         return { team: cell.team, line: [c4Index(r,c), c4Index(r+1,c), c4Index(r+2,c), c4Index(r+3,c)] };
-      // قطري ↘
       if (r + 3 < C4_ROWS && c + 3 < C4_COLS &&
           sameTeam(cell, check(r+1, c+1)) &&
           sameTeam(cell, check(r+2, c+2)) &&
           sameTeam(cell, check(r+3, c+3)))
         return { team: cell.team, line: [c4Index(r,c), c4Index(r+1,c+1), c4Index(r+2,c+2), c4Index(r+3,c+3)] };
-      // قطري ↙
       if (r + 3 < C4_ROWS && c - 3 >= 0 &&
           sameTeam(cell, check(r+1, c-1)) &&
           sameTeam(cell, check(r+2, c-2)) &&
@@ -69,7 +59,6 @@ function c4CheckWinner(cells) {
   return null;
 }
 
-// في Connect 4: بيرجع أدنى صف فاضي في العمود (أو -1 لو العمود مليان)
 function c4DropRow(cells, col) {
   for (let r = C4_ROWS - 1; r >= 0; r--) {
     if (!cells[c4Index(r, col)]) return r;
@@ -131,6 +120,11 @@ function activeMembersCount(room, game, teamNum) {
 function createMovieTacToeModule(io, rooms) {
   function getGame(roomCode) {
     return rooms[roomCode] ? rooms[roomCode].movieTTT : null;
+  }
+
+  // ✅ helper: يجيب اللاعب من الـ socket.id
+  function playerFromSocket(room, socket) {
+    return room.players.find(p => p.socketId === socket.id);
   }
 
   function publicState(game) {
@@ -196,13 +190,9 @@ function createMovieTacToeModule(io, rooms) {
 
     game.groupId = group ? group.id : null;
     if (group) {
-      // كل نوع لعبة عنده ملف داتا خاص بيه بالأحجام الصح:
-      // TTT: rowItems.length=3, colItems.length=3
-      // C4:  rowItems.length=6, colItems.length=7
       game.rowItems = group.rowItems;
       game.colItems = group.colItems;
     } else {
-      // fallback لو مفيش داتا — عشان اللعبة ماتوقفش
       if (isTTT) {
         game.rowItems = [
           { label: 'الصف الأول', image: '' },
@@ -223,8 +213,8 @@ function createMovieTacToeModule(io, rooms) {
     const totalCells = isTTT ? 9 : C4_ROWS * C4_COLS;
     game.cells = Array(totalCells).fill(null);
     game.activeTeam = 1;
-    game.selectedCell = null;  // للـ TTT
-    game.selectedCol = null;   // للـ C4
+    game.selectedCell = null;
+    game.selectedCol = null;
     game.pendingAnswer = null;
     game.winner = null;
     game.votes = {};
@@ -233,16 +223,6 @@ function createMovieTacToeModule(io, rooms) {
     game.phase = 'playing';
     broadcastState(roomCode);
     startTimer(roomCode, MTTT_ANSWER_SECONDS, () => passTurnEmpty(roomCode));
-  }
-
-  function maybeAutoStartTeamGame(roomCode) {
-    const game = getGame(roomCode);
-    if (!game || game.phase !== 'team_setup') return;
-    const draftDone = game.draftPool.length === 0;
-    const infoDone = game.team1.name && game.team1.color &&
-                     game.team2.name && game.team2.color &&
-                     game.team1.color !== game.team2.color;
-    if (draftDone && infoDone) beginMatch(roomCode);
   }
 
   function passTurnEmpty(roomCode) {
@@ -292,11 +272,59 @@ function createMovieTacToeModule(io, rooms) {
     startTimer(roomCode, MTTT_ANSWER_SECONDS, () => passTurnEmpty(roomCode));
   }
 
+  // ══════════════════════════════════════════════════════════
+  //  ✅ disconnect — بيتعامل مع كل المراحل بأمان
+  // ══════════════════════════════════════════════════════════
   function handlePlayerDisconnect(roomCode, playerId) {
     const room = rooms[roomCode];
     const game = getGame(roomCode);
     if (!room || !game || game.phase === 'ended' || game.phase === 'mode') return;
+
     const team = playerTeam(roomCode, playerId);
+
+    // ─── team_setup: نشيل اللاعب + نعيّن قائد بديل لو لازم ───
+    if (game.phase === 'team_setup') {
+      game.draftPool = (game.draftPool || []).filter(id => id !== playerId);
+      if (team === 1) {
+        game.team1.memberIds = game.team1.memberIds.filter(id => id !== playerId);
+        if (game.team1.captainId === playerId) {
+          game.team1.captainId = game.team1.memberIds[0] || null;
+        }
+      } else if (team === 2) {
+        game.team2.memberIds = game.team2.memberIds.filter(id => id !== playerId);
+        if (game.team2.captainId === playerId) {
+          game.team2.captainId = game.team2.memberIds[0] || null;
+        }
+      }
+      broadcastState(roomCode);
+      return;
+    }
+
+    // ─── captians: نمسح اختيار القائد لو كان هو اللي خرج ───
+    if (game.phase === 'captains') {
+      broadcastState(roomCode);
+      return;
+    }
+
+    // ─── solo_slots: نفضي الخانة اللي كان فيها ───
+    if (game.phase === 'solo_slots') {
+      if (game.team1.captainId === playerId) {
+        game.team1.captainId = null;
+        game.team1.memberIds = [];
+        game.team1.name = '';
+        game.team1.color = '';
+      }
+      if (game.team2.captainId === playerId) {
+        game.team2.captainId = null;
+        game.team2.memberIds = [];
+        game.team2.name = '';
+        game.team2.color = '';
+      }
+      broadcastState(roomCode);
+      return;
+    }
+
+    // ─── playing: المنطق القديم ───
     if (!team) return;
     if (team === 1) game.team1.memberIds = game.team1.memberIds.filter(id => id !== playerId);
     else game.team2.memberIds = game.team2.memberIds.filter(id => id !== playerId);
@@ -330,10 +358,10 @@ function createMovieTacToeModule(io, rooms) {
       phase: 'mode',
       mode: null,
       category: null,
-      gameType: null, // 'ttt' | 'c4'
+      gameType: null,
       team1: { name: '', color: '', captainId: null, memberIds: [] },
       team2: { name: '', color: '', captainId: null, memberIds: [] },
-      draftPool: [], draftTurn: 1,
+      draftPool: [], // ✅ = اللاعيبة اللي لسه ما اختاروش فريق (unassigned)
       groupId: null, rowItems: [], colItems: [],
       usedGroupIds: [],
       cells: Array(9).fill(null),
@@ -363,74 +391,136 @@ function createMovieTacToeModule(io, rooms) {
       }
     });
 
+    // ══════════════════════════════════════════════════════════
+    //  إعدادات الأدمن (مع تحقق من الصلاحية)
+    // ══════════════════════════════════════════════════════════
     socket.on('mttt_admin_set_mode', ({ roomCode, mode }) => {
+      const room = rooms[roomCode];
       const game = getGame(roomCode);
-      if (!game || game.phase !== 'mode') return;
+      if (!room || !game || game.phase !== 'mode') return;
+      if (!playerFromSocket(room, socket)?.isAdmin) return;
       game.mode = mode === 'solo' ? 'solo' : 'team';
       game.phase = 'category';
       broadcastState(roomCode);
     });
 
     socket.on('mttt_admin_set_category', ({ roomCode, category }) => {
+      const room = rooms[roomCode];
       const game = getGame(roomCode);
-      if (!game || game.phase !== 'category') return;
+      if (!room || !game || game.phase !== 'category') return;
+      if (!playerFromSocket(room, socket)?.isAdmin) return;
       if (category !== 'cinema' && category !== 'football') return;
       game.category = category;
-      game.phase = 'gameType'; // مرحلة جديدة: اختيار XO أو Connect4
+      game.phase = 'gameType';
       broadcastState(roomCode);
     });
 
-    // مرحلة جديدة: اختيار نوع اللعبة
     socket.on('mttt_admin_set_gametype', ({ roomCode, gameType }) => {
+      const room = rooms[roomCode];
       const game = getGame(roomCode);
-      if (!game || game.phase !== 'gameType') return;
+      if (!room || !game || game.phase !== 'gameType') return;
+      if (!playerFromSocket(room, socket)?.isAdmin) return;
       if (gameType !== 'ttt' && gameType !== 'c4') return;
       game.gameType = gameType;
       game.phase = game.mode === 'solo' ? 'solo_slots' : 'captains';
       broadcastState(roomCode);
     });
 
+    // ══════════════════════════════════════════════════════════
+    //  ✅ اختيار القادة — الأدمن لاعب عادي يقدر يختار نفسه
+    // ══════════════════════════════════════════════════════════
     socket.on('mttt_set_captains', ({ roomCode, captain1Id, captain2Id }) => {
       const room = rooms[roomCode];
       const game = getGame(roomCode);
       if (!room || !game || game.phase !== 'captains') return;
+      if (!playerFromSocket(room, socket)?.isAdmin) return;
       if (!captain1Id || !captain2Id || captain1Id === captain2Id) return;
+      // ✅ التحقق إنهم فعلاً في الروم
+      if (!room.players.some(p => p.id === captain1Id)) return;
+      if (!room.players.some(p => p.id === captain2Id)) return;
+
       game.team1.captainId = captain1Id;
       game.team1.memberIds = [captain1Id];
       game.team2.captainId = captain2Id;
       game.team2.memberIds = [captain2Id];
       const assigned = new Set([captain1Id, captain2Id]);
-      game.draftPool = room.players.filter(p => !p.isAdmin && !assigned.has(p.id)).map(p => p.id);
-      game.draftTurn = 1;
+      // ✅ كل اللاعيبة (بما فيهم الأدمن) اللي مش قادة → unassigned
+      game.draftPool = room.players
+        .filter(p => !assigned.has(p.id))
+        .map(p => p.id);
       game.phase = 'team_setup';
       broadcastState(roomCode);
-      maybeAutoStartTeamGame(roomCode);
     });
 
+    // ══════════════════════════════════════════════════════════
+    //  ✅ اسم/لون الفريق — القائد أو الأدمن (كـ override)
+    // ══════════════════════════════════════════════════════════
     socket.on('mttt_set_team_info', ({ roomCode, playerId, team, name, color }) => {
+      const room = rooms[roomCode];
       const game = getGame(roomCode);
-      if (!game || (team !== 1 && team !== 2) || game.phase !== 'team_setup') return;
+      if (!room || !game || (team !== 1 && team !== 2) || game.phase !== 'team_setup') return;
       const t = team === 1 ? game.team1 : game.team2;
-      if (playerId !== t.captainId) return;
+      const isCaptain = playerId === t.captainId;
+      if (!isCaptain) return;
+
       if (typeof name === 'string') t.name = name.trim().slice(0, 40);
       if (typeof color === 'string') t.color = color;
       broadcastState(roomCode);
-      maybeAutoStartTeamGame(roomCode);
     });
 
-    socket.on('mttt_draft_pick', ({ roomCode, playerId, pickedId }) => {
+    // ══════════════════════════════════════════════════════════
+    //  ✅ NEW: انضمام لاعب لفريق (أو تبديل)
+    // ══════════════════════════════════════════════════════════
+    socket.on('mttt_join_team', ({ roomCode, team }) => {
+      const room = rooms[roomCode];
       const game = getGame(roomCode);
-      if (!game || game.phase !== 'team_setup') return;
-      const captainId = game.draftTurn === 1 ? game.team1.captainId : game.team2.captainId;
-      if (playerId !== captainId || !game.draftPool.includes(pickedId)) return;
-      const t = game.draftTurn === 1 ? game.team1 : game.team2;
-      t.memberIds.push(pickedId);
-      game.draftPool = game.draftPool.filter(id => id !== pickedId);
-      if (game.draftPool.length > 0) game.draftTurn = otherTeam(game.draftTurn);
+      if (!room || !game || game.phase !== 'team_setup') return;
+      if (team !== 1 && team !== 2) return;
+
+      const player = playerFromSocket(room, socket);
+      if (!player) return;
+      const playerId = player.id;
+
+      // القادة مايقدروش يبدلوا فريق (هما معيّنين)
+      if (game.team1.captainId === playerId || game.team2.captainId === playerId) {
+        // مسموح بس لو هو أصلاً في فريقه (idempotent no-op)
+        return;
+      }
+
+      // شيل من الـ unassigned
+      game.draftPool = (game.draftPool || []).filter(id => id !== playerId);
+      // شيل من الفريقين (in case of switch)
+      game.team1.memberIds = game.team1.memberIds.filter(id => id !== playerId);
+      game.team2.memberIds = game.team2.memberIds.filter(id => id !== playerId);
+      // ضيف للفريق المختار
+      if (team === 1) game.team1.memberIds.push(playerId);
+      else game.team2.memberIds.push(playerId);
+
       broadcastState(roomCode);
-      maybeAutoStartTeamGame(roomCode);
     });
 
+    // ══════════════════════════════════════════════════════════
+    //  ✅ NEW: بدء اللعبة — admin فقط + شروط
+    // ══════════════════════════════════════════════════════════
+    socket.on('mttt_start_team_game', ({ roomCode }) => {
+      const room = rooms[roomCode];
+      const game = getGame(roomCode);
+      if (!room || !game || game.phase !== 'team_setup') return;
+      if (!playerFromSocket(room, socket)?.isAdmin) return;
+
+      const allAssigned = (game.draftPool || []).length === 0;
+      const infoReady = game.team1.name && game.team1.color &&
+                        game.team2.name && game.team2.color &&
+                        game.team1.color !== game.team2.color;
+      const bothHaveMembers = game.team1.memberIds.length > 0 && game.team2.memberIds.length > 0;
+
+      if (!allAssigned || !infoReady || !bothHaveMembers) return;
+      beginMatch(roomCode);
+    });
+
+    // ══════════════════════════════════════════════════════════
+    //  Solo: انضمام لاعب لخانة (زي ما هو، بس الأدمن مسموح من الأصل)
+    // ══════════════════════════════════════════════════════════
     socket.on('mttt_claim_solo_slot', ({ roomCode, playerId, slot, name, color }) => {
       const game = getGame(roomCode);
       if (!game || game.phase !== 'solo_slots' || (slot !== 1 && slot !== 2)) return;
@@ -450,7 +540,9 @@ function createMovieTacToeModule(io, rooms) {
       if (bothReady) beginMatch(roomCode);
     });
 
-    // ---- TTT: اختيار خانة ----
+    // ══════════════════════════════════════════════════════════
+    //  gameplay (زي ما هو)
+    // ══════════════════════════════════════════════════════════
     socket.on('mttt_select_cell', ({ roomCode, playerId, cellIndex }) => {
       const game = getGame(roomCode);
       if (!game || game.phase !== 'playing' || game.gameType !== 'ttt') return;
@@ -461,7 +553,6 @@ function createMovieTacToeModule(io, rooms) {
       broadcastState(roomCode);
     });
 
-    // ---- C4: اختيار عمود ----
     socket.on('mttt_select_col', ({ roomCode, playerId, col }) => {
       const game = getGame(roomCode);
       if (!game || game.phase !== 'playing' || game.gameType !== 'c4') return;
@@ -469,13 +560,12 @@ function createMovieTacToeModule(io, rooms) {
       if (col < 0 || col >= C4_COLS) return;
       if (playerTeam(roomCode, playerId) !== game.activeTeam) return;
       const dropRow = c4DropRow(game.cells, col);
-      if (dropRow === -1) return; // العمود مليان
+      if (dropRow === -1) return;
       game.selectedCol = col;
-      game.selectedCell = c4Index(dropRow, col); // الخانة اللي القطعة هتقع فيها
+      game.selectedCell = c4Index(dropRow, col);
       broadcastState(roomCode);
     });
 
-    // ---- اعتماد الإجابة (مشترك بين TTT وC4) ----
     socket.on('mttt_submit_answer', ({ roomCode, playerId, text }) => {
       const game = getGame(roomCode);
       if (!game || game.phase !== 'playing' || game.winner || game.pendingAnswer) return;
@@ -526,14 +616,18 @@ function createMovieTacToeModule(io, rooms) {
     });
 
     socket.on('mttt_new_round', ({ roomCode }) => {
+      const room = rooms[roomCode];
       const game = getGame(roomCode);
-      if (!game || (game.phase !== 'ended' && game.phase !== 'playing')) return;
+      if (!room || !game) return;
+      if (!playerFromSocket(room, socket)?.isAdmin) return;
+      if (game.phase !== 'ended' && game.phase !== 'playing') return;
       beginMatch(roomCode);
     });
 
     socket.on('mttt_reset', ({ roomCode }) => {
       const room = rooms[roomCode];
       if (!room) return;
+      if (!playerFromSocket(room, socket)?.isAdmin) return;
       stopTimer(roomCode);
       room.movieTTT = makeFreshGame();
       io.to(roomCode).emit('mttt_state', publicState(room.movieTTT));

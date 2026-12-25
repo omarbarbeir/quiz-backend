@@ -94,6 +94,9 @@ const setupCourtServer = require('./courtServer');
 const setupCardGameServer = require('./cardGameServer');
 const setupReverseAudioServer = require('./reverseAudioServer');
 const setupFootballAuction = require('./footballAuctionServer');
+const setupPenaltyDuelServer = require('./penaltyDuelServer');
+const setupFootballClubsServer = require('./footballClubsServer');
+const setupFootballCluesServer = require('./footballCluesServer');
 
 const rooms = {};
 const pendingActions = {};
@@ -365,6 +368,9 @@ io.on('connection', (socket) => {
   setupCardGameServer(socket, io, rooms);
   setupReverseAudioServer(socket, io, rooms);
   setupFootballAuction(socket, io, rooms);
+  setupPenaltyDuelServer(socket, io, rooms);
+  setupFootballClubsServer(socket, io, rooms);
+  setupFootballCluesServer(socket, io, rooms);
   movieTTT.registerSocket(socket);
 
   socket.on('launch_game', ({ roomCode, gameId }) => {
